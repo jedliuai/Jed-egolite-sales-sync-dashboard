@@ -1,0 +1,7 @@
+{
+  "backend_origin": "https://your-reseller-backend.example.com",
+  "reseller_slug": "your-shop-slug",
+  "shop_domain": "your-shop.example.com",
+  "dashboard_title": "AI 代充经营分析看板",
+  "port": 8765
+}

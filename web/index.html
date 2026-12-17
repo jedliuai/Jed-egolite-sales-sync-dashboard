@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 代充经营分析看板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23059669'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-size='28' font-weight='800'%3EAI%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="/vendor/echarts.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon">AI</div>
+        <div>
+          <div class="brand-title">
+            <span id="dashboardTitle">AI 代充经营分析看板</span>
+            <span class="brand-domain" id="shopDomain">My Shop</span>
+          </div>
+          <div class="brand-sub">
+            <span id="dateSpan">数据周期加载中…</span>
+            <span>·</span>
+            <span class="reconcile-pill" id="reconcileBadge">
+              <span class="reconcile-dot"></span>
+              账实核对中…
+            </span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a class="btn" href="/api/export/orders.csv" download>导出订单 CSV</a>
+        <a class="btn" href="/api/export/ledger.csv" download>导出流水 CSV</a>
+        <button class="btn btn-primary" id="syncBtn" title="通过 ego lite 浏览器一键拉取最新订单与流水并更新 SQLite 数据库">
+          <span id="syncBtnText">从 ego lite 同步最新数据</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Active Month Drilldown Notice -->
+    <div class="active-filter-bar" id="activeFilterBar">
+      <span id="activeFilterText">当前已下钻查看指定月份数据</span>
+      <button class="btn btn-sm" id="clearMonthFilter">恢复查看全部月份</button>
+    </div>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" id="kpiGrid">
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">累计销售额 (GMV)</span>
+          <span class="kpi-badge blue" id="kpiConvRate">--</span>
+        </div>
+        <div class="kpi-value num" id="kpiTotalSales">--</div>
+        <div class="kpi-foot" id="kpiSalesFoot">加载中…</div>
+      </div>
+
+      <div class="kpi-card accent-profit">
+        <div class="kpi-head">
+          <span class="kpi-label">累计净利润</span>
+          <span class="kpi-badge green" id="kpiAvgProfitBadge">--</span>
+        </div>
+        <div class="kpi-value emerald num" id="kpiTotalProfit">--</div>
+        <div class="kpi-foot" id="kpiProfitFoot">加载中…</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">综合毛利率</span>
+          <span class="kpi-badge" id="kpiPeakMarginBadge">--</span>
+        </div>
+        <div class="kpi-value num" id="kpiMarginPct">--</div>
+        <div class="kpi-foot" id="kpiCostFoot">加载中…</div>
+      </div>
+
+      <div class="kpi-card accent-pace">
+        <div class="kpi-head">
+          <span class="kpi-label" id="kpiPaceLabel">本月冲刺节奏</span>
+          <span class="kpi-badge blue" id="kpiPaceDelta">--</span>
+        </div>
+        <div class="kpi-value blue num" id="kpiPaceProfit">--</div>
+        <div class="kpi-foot" id="kpiPaceFoot">加载中…</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span class="kpi-label">可提现余额</span>
+          <span class="kpi-badge amber" id="kpiPendingBadge">--</span>
+        </div>
+        <div class="kpi-value num" id="kpiAvailable">--</div>
+        <div class="kpi-foot" id="kpiCashFoot">加载中…</div>
+      </div>
+    </section>
+
+    <!-- Core Section: Monthly Sales & Profit -->
+    <section class="grid-monthly">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">月度销售额、成本与净利润走势</div>
+            <div class="panel-subtitle">柱状显示每月销售额/成本/净利润，折线显示毛利率（点击柱体可下钻该月）</div>
+          </div>
+          <div class="seg-group" id="monthlyChartMode">
+            <button class="seg-btn active" data-mode="actual">月度实际额</button>
+            <button class="seg-btn" data-mode="daily">日均效率对比</button>
+            <button class="seg-btn" data-mode="projected">含本月全月推算</button>
+          </div>
+        </div>
+        <div id="monthlyChart" class="chart-box"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">月度经营明细表</div>
+            <div class="panel-subtitle">点击任意月份行，下方每日走势与商品分析联动下钻</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="monthly-table">
+            <thead>
+              <tr>
+                <th>月份</th>
+                <th class="align-right">有效单</th>
+                <th class="align-right">销售额</th>
+                <th class="align-right">净利润</th>
+                <th class="align-right">毛利率</th>
+                <th class="align-right">日均净利</th>
+              </tr>
+            </thead>
+            <tbody id="monthlyTableBody"></tbody>
+          </table>
+        </div>
+        <div class="pricing-strip" id="pricingStrip">
+          <div class="pricing-strip-title">
+            <span>主力款 ChatGPT Plus（菲区）月度定价演进</span>
+            <span style="font-weight:500;color:var(--text-muted)">提价是毛利率飙升的核心引擎</span>
+          </div>
+          <div class="pricing-steps" id="pricingSteps"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Insights -->
+    <section class="grid-insights" id="insightsGrid"></section>
+
+    <!-- Daily Trend + Product Breakdown -->
+    <section class="grid-2">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">每日销售额 & 净利润趋势</div>
+            <div class="panel-subtitle" id="dailySubtitle">展示全部历史日度波动（悬停查看当日单量与毛利率）</div>
+          </div>
+          <div class="seg-group" id="dailyMonthSwitch"></div>
+        </div>
+        <div id="dailyChart" class="chart-box"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">商品结构与利润贡献分析</div>
+            <div class="panel-subtitle" id="productSubtitle">基于已成交订单按底价精准映射商品线</div>
+          </div>
+          <div class="seg-group" id="productMetricSwitch">
+            <button class="seg-btn active" data-metric="profit">按净利润</button>
+            <button class="seg-btn" data-metric="sales">按销售额</button>
+            <button class="seg-btn" data-metric="orders">按成交单数</button>
+          </div>
+        </div>
+        <div id="productChart" class="chart-box"></div>
+      </div>
+    </section>
+
+    <!-- Order Rhythm + Cashflow Allocation -->
+    <section class="grid-2">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">成交时间节律分析</div>
+            <div class="panel-subtitle">找出每天与每周下单最高峰，辅助安排发圈与响应时段</div>
+          </div>
+          <div class="seg-group" id="rhythmSwitch">
+            <button class="seg-btn active" data-rhythm="hourly">按 24 小时</button>
+            <button class="seg-btn" data-rhythm="weekday">按星期</button>
+          </div>
+        </div>
+        <div id="rhythmChart" class="chart-box-sm"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">利润资金去向闭环</div>
+            <div class="panel-subtitle">累计净利润 = 已提现打款 + 提现处理中 + 当前可提现 + 确认期待结算</div>
+          </div>
+          <span class="pill pill-green" id="cashAuditPill">账实核对 ¥0.00 误差</span>
+        </div>
+        <div id="cashChart" class="chart-box-sm" style="height:210px"></div>
+        <div class="cash-grid" id="cashGrid"></div>
+      </div>
+    </section>
+
+    <!-- Database Explorer -->
+    <section class="panel">
+      <div class="panel-header" style="margin-bottom:10px">
+        <div>
+          <div class="panel-title">本地 SQLite 数据库明细查询</div>
+          <div class="panel-subtitle">已持久化保存至 <span class="mono">data/reseller.db</span>，随时按月/状态/商品检索或导出 Excel</div>
+        </div>
+      </div>
+
+      <div class="tabs" id="explorerTabs">
+        <button class="tab-btn active" data-tab="orders">销售订单明细 <span class="tab-count" id="tabCntOrders">0</span></button>
+        <button class="tab-btn" data-tab="ledger">账务流水明细 <span class="tab-count" id="tabCntLedger">0</span></button>
+        <button class="tab-btn" data-tab="withdrawals">提现打款记录 <span class="tab-count" id="tabCntWithdrawals">0</span></button>
+        <button class="tab-btn" data-tab="catalog">商品定价与单笔利润表 <span class="tab-count" id="tabCntCatalog">0</span></button>
+      </div>
+
+      <!-- Tab: Orders -->
+      <div id="pane-orders">
+        <div class="filter-row">
+          <select class="select" id="ordMonth"><option value="all">全部月份</option></select>
+          <select class="select" id="ordStatus">
+            <option value="all">全部状态</option>
+            <option value="completed">已完成</option>
+            <option value="pending_payment">待支付</option>
+            <option value="canceled">已取消</option>
+            <option value="refunded">已退款</option>
+          </select>
+          <select class="select" id="ordCategory"><option value="all">全部商品分类</option></select>
+          <select class="select" id="ordSort">
+            <option value="created_at_desc">按时间倒序</option>
+            <option value="profit_desc">按利润从高到低</option>
+            <option value="amount_desc">按金额从高到低</option>
+            <option value="created_at_asc">按时间正序</option>
+          </select>
+          <input class="input" id="ordSearch" type="text" placeholder="搜索订单号 / 商品 / 买家邮箱…" />
+          <div class="filter-summary num" id="ordSummary">--</div>
+        </div>
+        <div class="table-wrap">
+          <table class="monthly-table">
+            <thead>
+              <tr>
+                <th>订单号</th>
+                <th>推算商品</th>
+                <th>状态</th>
+                <th class="align-right">成交金额</th>
+                <th class="align-right">进货成本</th>
+                <th class="align-right">净利润</th>
+                <th class="align-right">毛利率</th>
+                <th>利润状态</th>
+                <th>下单时间</th>
+              </tr>
+            </thead>
+            <tbody id="ordersTableBody"></tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <span id="ordPageInfo">--</span>
+          <div class="pagination-btns">
+            <button class="btn btn-sm" id="ordPrev">上一页</button>
+            <button class="btn btn-sm" id="ordNext">下一页</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Ledger -->
+      <div id="pane-ledger" class="hidden">
+        <div class="filter-row">
+          <select class="select" id="ledMonth"><option value="all">全部月份</option></select>
+          <select class="select" id="ledStatus">
+            <option value="all">全部状态</option>
+            <option value="pending_confirm">待确认</option>
+            <option value="available">可提现</option>
+            <option value="locked">提现处理中</option>
+            <option value="withdrawn">已提现</option>
+          </select>
+          <select class="select" id="ledType">
+            <option value="all">全部类型</option>
+            <option value="order_profit">订单收益</option>
+            <option value="refund_deduct">退款扣回</option>
+          </select>
+          <div class="filter-summary num" id="ledSummary">--</div>
+        </div>
+        <div class="table-wrap">
+          <table class="monthly-table">
+            <thead>
+              <tr>
+                <th>流水 ID</th>
+                <th>关联订单 ID</th>
+                <th>类型</th>
+                <th class="align-right">金额 (CNY)</th>
+                <th>状态</th>
+                <th>提现批次</th>
+                <th>可用时间</th>
+                <th>创建时间</th>
+              </tr>
+            </thead>
+            <tbody id="ledgerTableBody"></tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <span id="ledPageInfo">--</span>
+          <div class="pagination-btns">
+            <button class="btn btn-sm" id="ledPrev">上一页</button>
+            <button class="btn btn-sm" id="ledNext">下一页</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Withdrawals -->
+      <div id="pane-withdrawals" class="hidden">
+        <div class="filter-row">
+          <button class="btn btn-sm" id="toggleAccountMask">显示完整收款账号</button>
+          <div class="filter-summary num" id="wdSummary">--</div>
+        </div>
+        <div class="table-wrap">
+          <table class="monthly-table">
+            <thead>
+              <tr>
+                <th>提现 ID</th>
+                <th class="align-right">提现金额</th>
+                <th>渠道</th>
+                <th>收款人</th>
+                <th>收款账号</th>
+                <th>状态</th>
+                <th>申请时间</th>
+                <th>打款时间</th>
+                <th class="align-right">处理耗时</th>
+              </tr>
+            </thead>
+            <tbody id="withdrawalsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab: Catalog -->
+      <div id="pane-catalog" class="hidden">
+        <div class="table-wrap">
+          <table class="monthly-table">
+            <thead>
+              <tr>
+                <th>商品名称</th>
+                <th class="align-right">平台底价</th>
+                <th class="align-right">当前售价</th>
+                <th class="align-right">单笔利润</th>
+                <th class="align-right">毛利率</th>
+                <th class="align-right">累计成交单数</th>
+                <th class="align-right">累计售出件数</th>
+                <th>上架状态</th>
+              </tr>
+            </thead>
+            <tbody id="catalogTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

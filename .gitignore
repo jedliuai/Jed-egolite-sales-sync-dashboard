@@ -1,0 +1,19 @@
+# Real business database & raw scraped snapshots (NEVER commit personal/financial data)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Local private shop configuration (copy from config.example.json)
+config.json
+.env
+.env.*
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+Thumbs.db
